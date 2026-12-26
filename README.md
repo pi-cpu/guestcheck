@@ -73,7 +73,7 @@ python3 -m guestcheck path/to/force-app --json
 ## 感想・不具合の報告
 
 - GitHub の [Issue](https://github.com/pi-cpu/guestcheck/issues)
-- Qiita の紹介記事のコメント欄
+- Qiita の紹介記事「[「取引先名が空でない」は全件公開？Experience Cloudのゲスト権限を点検するCLIを作った](https://qiita.com/orenomoney/items/5e7fbb168a9bc1b2b4d4)」のコメント欄
 
 誤検知・見落としの報告では、組織のメタデータそのものではなく、問題の設定だけを抜き出した最小の例を書いてください（組織ID、ユーザー名、ドメインなどは消してください）。
 
