@@ -9,7 +9,6 @@ from . import model as m
 
 SF_BLOG = "https://www.salesforce.com/blog/protecting-your-data-essential-actions-to-secure-experience-cloud-guest-user-access/"
 SF_GUIDE = "https://developer.salesforce.com/docs/platform/communities-dev/guide/communities-dev-security-guest-user-guidelines.html"
-SF_SHARING = "https://developer.salesforce.com/docs/atlas.en-us.api_meta.meta/api_meta/meta_sharingsettings.htm"
 
 SEVERITY_ORDER = {"高": 0, "中": 1, "情報": 2}
 
@@ -59,9 +58,10 @@ def g02_object_perms(org: m.Org):
         for obj, perms in sorted(p.object_permissions.items()):
             strong = [k for k in ("allowEdit", "allowDelete", "viewAllRecords", "modifyAllRecords") if perms.get(k)]
             if strong:
-                yield Finding("G02", "高", "ゲストにオブジェクトの編集・削除・全件権限", f"{p.name} / {obj}",
-                              f"付いている権限: {', '.join(strong)}",
-                              "ゲストには参照と作成のうち必要なものだけを残し、編集・削除・すべて参照・すべて変更を外す。",
+                yield Finding("G02", "情報", "ゲストに今は付けられないオブジェクト権限が残っている", f"{p.name} / {obj}",
+                              f"付いている権限: {', '.join(strong)}。今の Salesforce ではゲストにこれらの権限を付けられないため、"
+                              "古いメタデータか異常値と考えられます。",
+                              "メタデータから編集・削除・すべて参照・すべて変更を外し、ゲストには参照と作成のうち必要なものだけを残す。",
                               SF_BLOG, p.path)
             elif perms.get("allowCreate"):
                 yield Finding("G02", "情報", "ゲストにレコード作成権限", f"{p.name} / {obj}",
@@ -75,8 +75,8 @@ def g03_external_owd(org: m.Org):
         return
     for obj, (model, path) in sorted(org.external_sharing.items()):
         if model in OPEN_EXTERNAL:
-            yield Finding("G03", "中", "外部ユーザー向けの既定アクセスが「非公開」でない", obj,
-                          f"externalSharingModel = {model}",
+            yield Finding("G03", "情報", "外部ユーザー向けの既定アクセスが「非公開」でない", obj,
+                          f"externalSharingModel = {model}。ログインした外部ユーザー向けの設定で、ゲストに直接は効きません。",
                           "共有設定で「デフォルトの外部アクセス」を非公開にし、必要な分だけ共有ルールで開ける。",
                           SF_BLOG, path)
 
@@ -175,6 +175,7 @@ def g04_guest_rules(org: m.Org):
     for r in org.guest_rules:
         items = r["items"]
         broad = matches_every_record(items, r["booleanFilter"])
+        readers = [p.name for p in org.guest_profiles if _can_read_object(p, r["object"])]
         if not items:
             detail = "条件のない共有ルールです。対象オブジェクトの全レコードがゲストに見えるおそれがあります。"
         elif broad:
@@ -182,15 +183,27 @@ def g04_guest_rules(org: m.Org):
                       "対象オブジェクトの全レコードがゲストに見えるおそれがあります。")
         else:
             detail = f"条件 {len(items)} 件で公開しています。公開してよいレコードだけに絞れているか確認してください。"
-        yield Finding("G04", "中" if broad else "情報", "ゲストユーザー共有ルールでレコードを公開",
+        if broad and readers:
+            severity = "高"
+            detail += f"ゲストのプロファイル（{', '.join(readers)}）に {r['object']} の参照権限もあります。"
+        elif broad:
+            severity = "中"
+            detail += f"今はゲストのプロファイルに {r['object']} の参照権限がありませんが、付けると全レコードが見えます。"
+        else:
+            severity = "情報"
+        yield Finding("G04", severity, "ゲストユーザー共有ルールでレコードを公開",
                       f"{r['object']} / {r['name']}", detail,
                       "共有ルールの条件を見直し、公開してよい項目だけをゲストの項目レベルセキュリティで許可する。",
                       SF_BLOG, r["path"])
 
 
-def _object_readable(profile, field_name: str) -> bool:
-    perms = profile.object_permissions.get(field_name.split(".", 1)[0], {})
+def _can_read_object(profile, object_name: str) -> bool:
+    perms = profile.object_permissions.get(object_name, {})
     return perms.get("allowRead", False) or perms.get("viewAllRecords", False)
+
+
+def _object_readable(profile, field_name: str) -> bool:
+    return _can_read_object(profile, field_name.split(".", 1)[0])
 
 
 def g05_sensitive_fields(org: m.Org):
@@ -237,7 +250,17 @@ def g07_flows(org: m.Org):
     for p in org.guest_profiles:
         for fname in sorted(p.flows):
             fl = org.flows.get(fname)
-            if fl is None or fl.run_mode != "SystemModeWithoutSharing":
+            if fl is None:
+                continue
+            if fl.run_mode == "SystemModeWithSharing":
+                yield Finding("G07", "中", "ゲストがオブジェクト権限と項目レベルセキュリティを見ないフローを実行できる",
+                              f"{p.name} / {fname}",
+                              "runInMode = SystemModeWithSharing。共有ルールは守りますが、ゲストのオブジェクト権限と"
+                              "項目レベルセキュリティは確かめずにレコードを読み書きします。",
+                              "ゲストのプロファイルで許した範囲だけを扱うなら、実行モードを既定（ユーザーモード）にする。",
+                              SF_GUIDE, fl.path)
+                continue
+            if fl.run_mode != "SystemModeWithoutSharing":
                 continue
             fix = "フローの実行モードを見直し、ゲストが触れるレコードを入力値だけで決めないようにする。"
             driven = fl.elements_driven_by_input()
@@ -276,7 +299,8 @@ def g09_visibility(org: m.Org):
     for tag, label in (("enablePortalUserVisibility", "ポータルユーザーの表示"),
                        ("enableCommunityUserVisibility", "サイトユーザーの表示")):
         if m._true(root, tag):
-            yield Finding("G09", "中", f"共有設定の「{label}」がオン", tag, f"{tag} = true",
+            yield Finding("G09", "情報", f"共有設定の「{label}」がオン", tag,
+                          f"{tag} = true。API 47.0 以降に作った組織では、この設定はゲストに効きません。",
                           "共有設定でこのチェックを外す。", SF_BLOG, path)
 
 
@@ -289,23 +313,12 @@ def g10_dangerous_perms(org: m.Org):
                           "ゲストプロファイルからこれらの権限を外す。", SF_BLOG, p.path)
 
 
-def g11_secure_guest_access(org: m.Org):
-    if org.sharing_settings is None or (not org.guest_profiles and not org.networks):
-        return
-    path, root = org.sharing_settings
-    if root.find("enableSecureGuestAccess") is not None and not m._true(root, "enableSecureGuestAccess"):
-        yield Finding("G11", "高", "共有設定「ゲストユーザーのレコードアクセスを保護」がオフ", "enableSecureGuestAccess",
-                      "enableSecureGuestAccess = false。ゲストへの共有が、ゲストユーザー共有ルール以外の経路でも広がるおそれがあります。",
-                      "共有設定で「ゲストユーザーのレコードアクセスを保護」を有効にし、ゲストへの共有はゲストユーザー共有ルールだけにする。",
-                      SF_SHARING, path)
-
-
 ALL_CHECKS = [g01_api_enabled, g02_object_perms, g03_external_owd, g04_guest_rules, g05_sensitive_fields,
-              g06_apex, g07_flows, g08_site_settings, g09_visibility, g10_dangerous_perms, g11_secure_guest_access]
+              g06_apex, g07_flows, g08_site_settings, g09_visibility, g10_dangerous_perms]
 
-# Settings this prototype cannot see in metadata; listed in every report for a manual check.
+# Settings this tool cannot see in metadata; listed in every report for a manual check.
 MANUAL_CHECKS = [
-    "サイト設定「ゲストユーザーに公開APIへのアクセスを許可」がオフか（Setup > すべてのサイト）",
+    "サイト設定「ゲストユーザーに公開APIへのアクセスを許可」がオフか（Setup > すべてのサイト。このツールでは自動判定していません）",
     "ゲストに割り当てた権限セットがないか（入力にユーザー割り当ては含まれません）",
     "Aura イベント監視のログに、公開していないオブジェクトへの照会がないか",
 ]

@@ -108,23 +108,25 @@ def build_unsafe(root: str) -> None:
                 ("Account.Phone", True, False)],                                # decoy: no Account object read
         classes=[("PortalController", True), ("HelperNoSharing", True), ("SafeController", True),
                  ("NotGranted", False)],
-        flows=["Guest_Update_Flow", "Guest_Edit_By_Id_Flow", "Guest_Safe_Flow", "Guest_Fixed_Target_Flow"]))
+        flows=["Guest_Update_Flow", "Guest_Edit_By_Id_Flow", "Guest_With_Sharing_Flow", "Guest_Fixed_Target_Flow",
+               "Guest_Default_Flow"]))
     # decoy: internal profile with strong permissions must not be reported
     w(root, f"{D}/profiles/Admin.profile-meta.xml", profile(
         "Salesforce", perms=["ApiEnabled", "ViewAllData", "ModifyAllData"],
         objs=[("Contact", {"allowRead", "allowEdit", "allowDelete", "viewAllRecords"})],
         fields=[("Contact.Email", True, True)]))
-    w(root, f"{D}/objects/Account/Account.object-meta.xml", obj("Read"))       # G03
+    w(root, f"{D}/objects/Account/Account.object-meta.xml", obj("Read"))       # G03 情報
+    w(root, f"{D}/objects/Line__c/Line__c.object-meta.xml", obj("ControlledByParent"))  # decoy: follows parent
     w(root, f"{D}/objects/Event__c/Event__c.object-meta.xml", obj("Private"))  # decoy
     w(root, f"{D}/sharingRules/Event__c.sharingRules-meta.xml",
-      sharing_rules(guest_rule("All_Events_For_Guests")))                                         # G04 中: no criteria
+      sharing_rules(guest_rule("All_Events_For_Guests")))                                         # G04 高: no criteria, guest reads Event__c
     w(root, f"{D}/sharingRules/Account.sharingRules-meta.xml", sharing_rules(
-        guest_rule("All_Accounts_Name_Not_Blank", [("Name", "notEqual", "")]),                     # G04 中: matches every record
+        guest_rule("All_Accounts_Name_Not_Blank", [("Name", "notEqual", "")]),                     # G04 中: matches every record, no Account read
         guest_rule("Accounts_Name_Or_Public", [("Name", "notEqual", ""), *PUBLIC_ONLY], "1 OR 2"),  # G04 中: OR with match-all
         guest_rule("Accounts_Name_And_Public", [("Name", "notEqual", ""), *PUBLIC_ONLY], "1 AND 2"),  # G04 情報: narrowed
         guest_rule("Accounts_With_Description", [("Description", "notEqual", "")])))               # G04 情報: optional field
     w(root, f"{D}/networks/Portal.network-meta.xml", network(True, True, False))  # G08 中 + 情報
-    w(root, f"{D}/settings/Sharing.settings-meta.xml", sharing(False, True, secure_guest=False))  # G09, G11
+    w(root, f"{D}/settings/Sharing.settings-meta.xml", sharing(False, True, secure_guest=False))  # G09; decoy: secure guest access has no effect since API 50.0
     w(root, f"{D}/flows/Guest_Update_Flow.flow-meta.xml", flow("SystemModeWithoutSharing"))  # G07
     w(root, f"{D}/flows/Guest_Edit_By_Id_Flow.flow-meta.xml", flow(
         "SystemModeWithoutSharing", inputs=["recordId", "newPhone"],
@@ -132,9 +134,12 @@ def build_unsafe(root: str) -> None:
     w(root, f"{D}/flows/Guest_Fixed_Target_Flow.flow-meta.xml", flow(
         "SystemModeWithoutSharing", inputs=["note"],
         record_elements=[("recordUpdates", "Save_Note", "Account", "settingsAccountId", "note")]))  # G07 中: input is only the value
-    w(root, f"{D}/flows/Guest_Safe_Flow.flow-meta.xml", flow(
+    w(root, f"{D}/flows/Guest_With_Sharing_Flow.flow-meta.xml", flow(
         "SystemModeWithSharing", inputs=["recordId"],
-        record_elements=[("recordUpdates", "Update_Own", "Account", "recordId", "")]))            # decoy: runs with sharing
+        record_elements=[("recordUpdates", "Update_Own", "Account", "recordId", "")]))            # G07 中: ignores object and field access
+    w(root, f"{D}/flows/Guest_Default_Flow.flow-meta.xml", flow(
+        "DefaultMode", inputs=["recordId"],
+        record_elements=[("recordUpdates", "Update_As_User", "Account", "recordId", "")]))        # decoy: runs as the guest
     w(root, f"{D}/classes/PortalController.cls", """
 public without sharing class PortalController {
     @AuraEnabled(cacheable=true)
@@ -159,6 +164,12 @@ public with sharing class SafeController {
 public without sharing class NotGranted {
     @AuraEnabled public static Contact get(Id recordId) { return [SELECT Id FROM Contact WHERE Id = :recordId]; }
 }""")  # decoy: class access disabled for guest
+
+
+def build_no_guest(root: str) -> None:
+    """A tree without a guest profile: the checker cannot judge guest access and must say so."""
+    w(root, f"{D}/profiles/Admin.profile-meta.xml", profile("Salesforce", perms=["ApiEnabled"]))
+    w(root, f"{D}/objects/Account/Account.object-meta.xml", obj("Private"))
 
 
 def build_safe(root: str) -> None:

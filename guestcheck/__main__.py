@@ -1,7 +1,8 @@
 """CLI: python -m guestcheck <sfdx-source-dir> [--json] [-o report.md]
 
 Reads metadata files only. It never connects to an org and never reads record data.
-Exit code: 2 if any 高 finding, 1 if any 中 finding, 0 otherwise.
+Exit code: 3 if the check could not run (folder or guest profile missing), else 2 if any 高 finding,
+1 if any 中 finding, 0 otherwise.
 """
 from __future__ import annotations
 
@@ -13,6 +14,15 @@ from dataclasses import asdict
 from datetime import date
 
 from . import checks, model
+
+INCOMPLETE_MESSAGE = ("点検できませんでした：ゲストユーザーライセンスのプロファイルが見つかりません。"
+                      "ゲストへの公開範囲は判定していないので、「問題なし」ではありません。"
+                      "サイトのゲストプロファイルを含めて取得し直してください。")
+
+
+def incomplete_reason(org: model.Org) -> str | None:
+    """Why the guest checks could not run, or None when they could."""
+    return None if org.guest_profiles else INCOMPLETE_MESSAGE
 
 
 def render_markdown(org: model.Org, findings: list[checks.Finding]) -> str:
@@ -29,8 +39,9 @@ def render_markdown(org: model.Org, findings: list[checks.Finding]) -> str:
         "> レコードのデータには触れていません。",
         "",
     ]
-    if not org.guest_profiles:
-        lines += ["ゲストユーザーライセンスのプロファイルが見つかりませんでした。プロファイルを含めて取得したか確認してください。", ""]
+    reason = incomplete_reason(org)
+    if reason:
+        lines += [f"**{reason}**", ""]
     for sev in ("高", "中", "情報"):
         group = [f for f in findings if f.severity == sev]
         if not group:
@@ -62,8 +73,11 @@ def main(argv: list[str] | None = None) -> int:
         return 3
     org = model.load(args.source)
     findings = checks.run(org)
+    reason = incomplete_reason(org)
     if args.json:
-        text = json.dumps([asdict(f) for f in findings], ensure_ascii=False, indent=2)
+        payload = {"status": "incomplete" if reason else "ok", "message": reason or "",
+                   "findings": [asdict(f) for f in findings]}
+        text = json.dumps(payload, ensure_ascii=False, indent=2)
     else:
         text = render_markdown(org, findings)
     if args.output:
@@ -71,6 +85,8 @@ def main(argv: list[str] | None = None) -> int:
             fh.write(text)
     else:
         print(text)
+    if reason:
+        return 3
     if any(f.severity == "高" for f in findings):
         return 2
     if any(f.severity == "中" for f in findings):
