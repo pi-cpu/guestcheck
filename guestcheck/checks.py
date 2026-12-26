@@ -296,11 +296,13 @@ def g09_visibility(org: m.Org):
     if org.sharing_settings is None:
         return
     path, root = org.sharing_settings
-    for tag, label in (("enablePortalUserVisibility", "ポータルユーザーの表示"),
-                       ("enableCommunityUserVisibility", "サイトユーザーの表示")):
+    for tag, label, note in (
+            ("enablePortalUserVisibility", "ポータルユーザーの表示",
+             "ゲストへの効き方は、組織で確かめてください。"),
+            ("enableCommunityUserVisibility", "サイトユーザーの表示",
+             "API 47.0 以降に作った組織では、この設定はゲストに効きません。")):
         if m._true(root, tag):
-            yield Finding("G09", "情報", f"共有設定の「{label}」がオン", tag,
-                          f"{tag} = true。API 47.0 以降に作った組織では、この設定はゲストに効きません。",
+            yield Finding("G09", "情報", f"共有設定の「{label}」がオン", tag, f"{tag} = true。{note}",
                           "共有設定でこのチェックを外す。", SF_BLOG, path)
 
 

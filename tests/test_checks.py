@@ -33,6 +33,7 @@ PLANTED = [
     ("G08", "中", "Portal"),
     ("G08", "情報", "Portal"),
     ("G09", "情報", "enableCommunityUserVisibility"),
+    ("G09", "情報", "enablePortalUserVisibility"),
 ]
 DECOYS = ["Admin", "SafeController", "NotGranted", "Guest_Default_Flow", "Event__c / Portal", "LastName", "Account.Phone",
           "Line__c", "enableSecureGuestAccess"]
@@ -65,6 +66,12 @@ class GuestCheckTest(unittest.TestCase):
         for d in DECOYS:
             with self.subTest(decoy=d):
                 self.assertFalse(any(d in f.target or d in f.detail for f in self.unsafe), d)
+
+    def test_api_47_note_only_on_site_user_visibility(self):
+        # Metadata API docs tie the API 47.0 guest note to enableCommunityUserVisibility only
+        g09 = {f.target: f.detail for f in self.unsafe if f.check_id == "G09"}
+        self.assertIn("47.0", g09["enableCommunityUserVisibility"])
+        self.assertNotIn("47.0", g09["enablePortalUserVisibility"])
 
     def test_safe_tree_has_no_high_or_medium(self):
         self.assertEqual([f for f in self.safe if f.severity in ("高", "中")], [])

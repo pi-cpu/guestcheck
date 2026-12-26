@@ -126,7 +126,7 @@ def build_unsafe(root: str) -> None:
         guest_rule("Accounts_Name_And_Public", [("Name", "notEqual", ""), *PUBLIC_ONLY], "1 AND 2"),  # G04 情報: narrowed
         guest_rule("Accounts_With_Description", [("Description", "notEqual", "")])))               # G04 情報: optional field
     w(root, f"{D}/networks/Portal.network-meta.xml", network(True, True, False))  # G08 中 + 情報
-    w(root, f"{D}/settings/Sharing.settings-meta.xml", sharing(False, True, secure_guest=False))  # G09; decoy: secure guest access has no effect since API 50.0
+    w(root, f"{D}/settings/Sharing.settings-meta.xml", sharing(True, True, secure_guest=False))  # G09 x2; decoy: secure guest access has no effect since API 50.0
     w(root, f"{D}/flows/Guest_Update_Flow.flow-meta.xml", flow("SystemModeWithoutSharing"))  # G07
     w(root, f"{D}/flows/Guest_Edit_By_Id_Flow.flow-meta.xml", flow(
         "SystemModeWithoutSharing", inputs=["recordId", "newPhone"],
